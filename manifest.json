@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>실시간 음성 번역기 (PWA)</title>
+    
+    <!-- iOS PWA (App처럼 작동하기 위한 메타 태그) -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="음성 번역기">
+    
+    <!-- iOS 홈 화면 아이콘 정의 (고해상도 대응) -->
+    <link rel="apple-touch-icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='%232563eb'><rect width='100' height='100' rx='22' fill='%232563eb'/><path d='M30 35h40v6H30zm0 14h40v6H30zm0 14h25v6H30z' fill='white'/><path d='M70 60v12h-8v-12z' fill='%2338bdf8'/></svg>">
+    
+    <!-- PWA Web App Manifest (안드로이드 및 기타 OS 앱 설치 대응) -->
+    <link rel="manifest" id="pwa-manifest">
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;600;700&display=swap');
+        body {
+            font-family: 'Pretendard', sans-serif;
+            /* iOS 노치(Safe Area) 패딩 대응 */
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+        .pulse-active {
+            animation: pulse-animation 1.5s infinite;
+        }
+        @keyframes pulse-animation {
+            0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(59, 130, 246, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+        }
+    </style>
+<!-- ═══ PWA (DataForge PWA 빌더) ═══ -->
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
+<!-- iOS 홈 화면 추가 대응 -->
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="내앱">
+<!-- 서비스 워커 등록 -->
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js');
+  });
+}
+</script>
+<!-- ═══════════════════════════════ -->
+</head>
+<body class="bg-slate-50 min-h-screen flex flex-col justify-between text-slate-800 select-none">
+
+    <!-- 헤더 -->
+    <header class="bg-white border-b border-slate-200 py-4 px-6 sticky top-0 z-10 shadow-sm">
+        <div class="max-w-4xl mx-auto flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-md shadow-blue-200">
+                    <i class="fa-solid fa-language text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-slate-900 leading-tight">로컬 음성 번역기</h1>
+                    <p class="text-xs text-slate-500">API 키가 없는 온브라우저 STT & 번역</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button id="pwaInstallBtn" class="hidden px-3 py-1.5 bg-blue-50 text-blue-600 text-xs font-semibold rounded-lg hover:bg-blue-100 transition-colors mr-2">
+                    앱 설치하기
+                </button>
+                <span id="statusBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                    <span class="w-1.5 h-1.5 mr-1.5 bg-green-500 rounded-full"></span>대기 중
+                </span>
+            </div>
+        </div>
+    </header>
+
+    <!-- 메인 컨텐츠 -->
+    <main class="flex-grow max-w-4xl w-full mx-auto p-4 md:p-6 flex flex-col gap-6">
+        
+        <!-- 언어 선택 카드 -->
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 flex items-center justify-between gap-3">
+            <!-- 출발 언어 -->
+            <div class="flex-1">
+                <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wider">출발 언어 (말하는 언어)</label>
+                <div class="relative">
+                    <select id="sourceLang" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 appearance-none cursor-pointer">
+                        <option value="ko-KR" selected>한국어 (Korean)</option>
+                        <option value="en-US">영어 (English)</option>
+                        <option value="ja-JP">일본어 (Japanese)</option>
+                        <option value="zh-CN">중국어 (Chinese)</option>
+                        <option value="es-ES">스페인어 (Spanish)</option>
+                        <option value="fr-FR">프랑스어 (French)</option>
+                    </select>
+                    <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-slate-400">
+                        <i class="fa-solid fa-chevron-down text-xs"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 방향 전환 버튼 -->
+            <button id="swapLangBtn" class="mt-5 w-10 h-10 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-full flex items-center justify-center transition-colors shadow-sm" title="언어 서로 바꾸기">
+                <i class="fa-solid fa-arrows-left-right text-sm"></i>
+            </button>
+
+            <!-- 도착 언어 -->
+            <div class="flex-1">
+                <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wider">도착 언어 (번역될 언어)</label>
+                <div class="relative">
+                    <select id="targetLang" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 appearance-none cursor-pointer">
+                        <option value="ko-KR">한국어 (Korean)</option>
+                        <option value="en-US" selected>영어 (English)</option>
+                        <option value="ja-JP">일본어 (Japanese)</option>
+                        <option value="zh-CN">중국어 (Chinese)</option>
+                        <option value="es-ES">스페인어 (Spanish)</option>
+                        <option value="fr-FR">프랑스어 (French)</option>
+                    </select>
+                    <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-slate-400">
+                        <i class="fa-solid fa-chevron-down text-xs"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 번역 카드 그리드 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 flex-grow">
+            <!-- 음성 인식 원본 영역 -->
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 flex flex-col justify-between min-h-[220px]">
+                <div>
+                    <div class="flex justify-between items-center mb-3">
+                        <span class="text-xs font-bold text-blue-600 tracking-wider uppercase">인식된 음성 (STT)</span>
+                        <div class="flex space-x-1">
+                            <button id="clearSourceBtn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors" title="비우기">
+                                <i class="fa-solid fa-trash-can text-sm"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <textarea id="sourceText" class="w-full h-32 bg-transparent border-0 resize-none text-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-0" placeholder="아래 마이크 버튼을 누르고 말씀하세요..."></textarea>
+                </div>
+                <div class="flex justify-between items-center pt-3 border-t border-slate-100">
+                    <span id="sourceCharCount" class="text-xs text-slate-400">0 자</span>
+                    <button id="speakSourceBtn" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 flex items-center justify-center transition-colors" title="원본 읽어주기">
+                        <i class="fa-solid fa-volume-high text-xs"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 번역 결과 영역 -->
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 flex flex-col justify-between min-h-[220px]">
+                <div>
+                    <div class="flex justify-between items-center mb-3">
+                        <span class="text-xs font-bold text-indigo-600 tracking-wider uppercase">번역 결과 (Translation)</span>
+                        <div class="flex space-x-1">
+                            <button id="copyTargetBtn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors" title="복사">
+                                <i class="fa-solid fa-copy text-sm"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div id="targetText" class="w-full h-32 overflow-y-auto text-lg text-slate-800 font-semibold leading-relaxed" placeholder="번역 결과가 여기에 표시됩니다."></div>
+                </div>
+                <div class="flex justify-between items-center pt-3 border-t border-slate-100">
+                    <span id="translateStatus" class="text-xs text-slate-400">번역 대기 중</span>
+                    <button id="speakTargetBtn" class="w-8 h-8 rounded-full bg-indigo-50 text-indigo-600 hover:bg-indigo-100 flex items-center justify-center transition-colors" title="번역 결과 읽어주기">
+                        <i class="fa-solid fa-volume-high text-xs"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 하단 중앙 컨트롤 패널 -->
+        <div class="flex flex-col items-center justify-center space-y-4 py-4">
+            <div class="flex items-center justify-center space-x-4">
+                <!-- 마이크 제어 버튼 -->
+                <button id="micBtn" class="w-18 h-18 bg-blue-600 hover:bg-blue-700 text-white rounded-full flex items-center justify-center transition-all shadow-lg shadow-blue-200 p-6 focus:outline-none focus:ring-4 focus:ring-blue-100" title="음성 인식 시작/종료">
+                    <i id="micIcon" class="fa-solid fa-microphone text-2xl"></i>
+                </button>
+                
+                <!-- 텍스트 파일 저장 버튼 -->
+                <button id="saveBtn" class="w-12 h-12 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full flex items-center justify-center transition-all shadow-md shadow-emerald-200 focus:outline-none focus:ring-4 focus:ring-emerald-100" title="번역 결과 텍스트 파일로 저장">
+                    <i class="fa-solid fa-file-arrow-down text-lg"></i>
+                </button>
+            </div>
+            <p id="micHelpText" class="text-sm font-medium text-slate-500">마이크를 누르고 말을 시작하세요</p>
+        </div>
+
+    </main>
+
+    <!-- 사용자 알림 토스트 팝업 -->
+    <div id="toast" class="fixed bottom-6 left-1/2 transform -translate-x-1/2 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-lg flex items-center space-x-2 text-sm opacity-0 transition-opacity duration-300 pointer-events-none z-50">
+        <span id="toastIcon"></span>
+        <span id="toastMessage">메시지</span>
+    </div>
+
+    <!-- 푸터 -->
+    <footer class="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-400">
+        <div class="max-w-4xl mx-auto">
+            <p>© 2026 로컬 실시간 음성 번역 서비스. Chrome, Edge, Safari 최적화.</p>
+        </div>
+    </footer>
+
+    <!-- 자바스크립트 비즈니스 로직 -->
+    <script>
+        // DOM 요소 가져오기
+        const sourceLang = document.getElementById('sourceLang');
+        const targetLang = document.getElementById('targetLang');
+        const swapLangBtn = document.getElementById('swapLangBtn');
+        
+        const sourceText = document.getElementById('sourceText');
+        const targetText = document.getElementById('targetText');
+        const sourceCharCount = document.getElementById('sourceCharCount');
+        const translateStatus = document.getElementById('translateStatus');
+        
+        const clearSourceBtn = document.getElementById('clearSourceBtn');
+        const copyTargetBtn = document.getElementById('copyTargetBtn');
+        const speakSourceBtn = document.getElementById('speakSourceBtn');
+        const speakTargetBtn = document.getElementById('speakTargetBtn');
+        
+        const micBtn = document.getElementById('micBtn');
+        const micIcon = document.getElementById('micIcon');
+        const micHelpText = document.getElementById('micHelpText');
+        const statusBadge = document.getElementById('statusBadge');
+        const saveBtn = document.getElementById('saveBtn');
+        const pwaInstallBtn = document.getElementById('pwaInstallBtn');
+        
+        const toast = document.getElementById('toast');
+        const toastMessage = document.getElementById('toastMessage');
+        const toastIcon = document.getElementById('toastIcon');
+
+        // Web Speech API 상태 변수
+        let recognition = null;
+        let isListening = false;
+        let translationTimeout = null;
+
+        // 토스트 팝업 출력 함수
+        function showToast(message, type = 'info') {
+            toastMessage.textContent = message;
+            if (type === 'success') {
+                toastIcon.innerHTML = '<i class="fa-solid fa-circle-check text-emerald-400"></i>';
+            } else if (type === 'error') {
+                toastIcon.innerHTML = '<i class="fa-solid fa-circle-exclamation text-rose-400"></i>';
+            } else {
+                toastIcon.innerHTML = '<i class="fa-solid fa-circle-info text-blue-400"></i>';
+            }
+            toast.classList.remove('opacity-0');
+            toast.classList.add('opacity-100');
+            setTimeout(() => {
+                toast.classList.remove('opacity-100');
+                toast.classList.add('opacity-0');
+            }, 2500);
+        }
+
+        // Web Speech API 지원 확인 및 초기화
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            showToast('현재 브라우저가 음성 인식을 완벽히 지원하지 않습니다. Chrome을 추천합니다.', 'error');
+            micBtn.disabled = true;
+            micBtn.classList.add('bg-slate-300', 'cursor-not-allowed');
+            micHelpText.textContent = 'SpeechRecognition 미지원 브라우저';
+        } else {
+            recognition = new SpeechRecognition();
+            recognition.continuous = false; // 한 문장씩 끊어서 인식하도록 세팅
+            recognition.interimResults = true; // 음성 인식 중간 결과 수신 활성화
+            
+            // 음성 인식 시작 이벤트
+            recognition.onstart = () => {
+                isListening = true;
+                micBtn.classList.add('pulse-active', 'bg-blue-500');
+                micBtn.classList.remove('bg-blue-600');
+                micIcon.className = 'fa-solid fa-microphone-lines text-2xl';
+                micHelpText.textContent = '듣고 있습니다... 말씀하세요.';
+                statusBadge.innerHTML = '<span class="w-1.5 h-1.5 mr-1.5 bg-blue-500 rounded-full animate-ping"></span>녹음 중';
+                statusBadge.className = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800';
+            };
+
+            // 음성 인식 결과 이벤트
+            recognition.onresult = (event) => {
+                let interimTranscript = '';
+                let finalTranscript = '';
+
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) {
+                        finalTranscript += event.results[i][0].transcript;
+                    } else {
+                        interimTranscript += event.results[i][0].transcript;
+                    }
+                }
+
+                // 결과 렌더링
+                const resultText = finalTranscript || interimTranscript;
+                if (resultText) {
+                    sourceText.value = resultText;
+                    sourceCharCount.textContent = `${resultText.length} 자`;
+                    
+                    // 디바운스를 활용해 입력을 멈췄을 때 번역 요청 자동 실행
+                    clearTimeout(translationTimeout);
+                    translationTimeout = setTimeout(() => {
+                        triggerTranslation(resultText);
+                    }, 850);
+                }
+            };
+
+            // 음성 인식 에러 처리
+            recognition.onerror = (event) => {
+                console.error('STT Error:', event.error);
+                if (event.error !== 'no-speech') {
+                    showToast(`음성 인식 오류: ${event.error}`, 'error');
+                }
+                stopListening();
+            };
+
+            // 음성 인식 종료 이벤트
+            recognition.onend = () => {
+                stopListening();
+            };
+        }
+
+        // 음성 수집 중지 처리 함수
+        function stopListening() {
+            isListening = false;
+            micBtn.classList.remove('pulse-active', 'bg-blue-500');
+            micBtn.classList.add('bg-blue-600');
+            micIcon.className = 'fa-solid fa-microphone text-2xl';
+            micHelpText.textContent = '마이크를 누르고 말을 시작하세요';
+            statusBadge.innerHTML = '<span class="w-1.5 h-1.5 mr-1.5 bg-green-500 rounded-full"></span>대기 중';
+            statusBadge.className = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800';
+        }
+
+        // 마이크 버튼 클릭 동작 조율
+        micBtn.addEventListener('click', () => {
+            if (!recognition) return;
+            if (isListening) {
+                recognition.stop();
+            } else {
+                // 선택한 출발 언어 코드로 인식을 세팅 (ex: "ko-KR")
+                recognition.lang = sourceLang.value;
+                recognition.start();
+            }
+        });
+
+        // 언어 맞바꾸기(Swap) 기능
+        swapLangBtn.addEventListener('click', () => {
+            const tempVal = sourceLang.value;
+            sourceLang.value = targetLang.value;
+            targetLang.value = tempVal;
+            
+            // 텍스트 맞바꾸기
+            const tempText = sourceText.value;
+            sourceText.value = targetText.textContent;
+            targetText.textContent = tempText;
+            
+            showToast('언어 설정을 서로 전환했습니다.', 'info');
+        });
+
+        // 텍스트 수동 편집 시 글자수 반영 및 자동 번역 연동
+        sourceText.addEventListener('input', () => {
+            const val = sourceText.value;
+            sourceCharCount.textContent = `${val.length} 자`;
+            
+            clearTimeout(translationTimeout);
+            if (val.trim()) {
+                translationTimeout = setTimeout(() => {
+                    triggerTranslation(val);
+                }, 1000);
+            } else {
+                targetText.textContent = '';
+                translateStatus.textContent = '번역 대기 중';
+            }
+        });
+
+        // 텍스트 클리어 기능
+        clearSourceBtn.addEventListener('click', () => {
+            sourceText.value = '';
+            targetText.textContent = '';
+            sourceCharCount.textContent = '0 자';
+            translateStatus.textContent = '비워짐';
+            showToast('텍스트가 지워졌습니다.', 'info');
+        });
+
+        // 클립보드 복사 기능 (iOS 및 아이프레임 환경 완벽 호환을 위한 execCommand 대체 구현)
+        copyTargetBtn.addEventListener('click', () => {
+            const txt = targetText.textContent;
+            if (!txt) {
+                showToast('복사할 번역 내용이 없습니다.', 'error');
+                return;
+            }
+            
+            const tempTextArea = document.createElement('textarea');
+            tempTextArea.value = txt;
+            document.body.appendChild(tempTextArea);
+            tempTextArea.select();
+            try {
+                document.execCommand('copy');
+                showToast('클립보드에 복사되었습니다!', 'success');
+            } catch (err) {
+                showToast('복사 기능에 실패했습니다.', 'error');
+            }
+            document.body.removeChild(tempTextArea);
+        });
+
+        // 무료 번역 쿼리 실행 함수 (Google 번역 무료 개방형 URL 우회 호출 구조)
+        async function triggerTranslation(text) {
+            if (!text.trim()) return;
+            
+            translateStatus.innerHTML = '<i class="fa-solid fa-spinner animate-spin mr-1"></i>번역하는 중...';
+            
+            // "ko-KR" -> "ko" 형식으로 변경
+            const sourceCode = sourceLang.value.split('-')[0];
+            const targetCode = targetLang.value.split('-')[0];
+            
+            // 단일 세션에서 구글 번역기 웹 인터페이스 백엔드를 무료 호출하는 안전한 API 주소
+            const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sourceCode}&tl=${targetCode}&dt=t&q=${encodeURIComponent(text)}`;
+            
+            try {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('네트워크 연결 불안정');
+                
+                const data = await response.json();
+                
+                // Google 번역 응답 데이터 매핑 구조 해독 후 재구성
+                let translatedText = '';
+                if (data && data[0]) {
+                    data[0].forEach(sentence => {
+                        if (sentence[0]) {
+                            translatedText += sentence[0];
+                        }
+                    });
+                }
+                
+                if (translatedText) {
+                    targetText.textContent = translatedText;
+                    translateStatus.textContent = '번역 완료';
+                    
+                    // 번역 결과를 자동으로 읽어주는 기능 트리거 (자동 듣기 옵션)
+                    speak(translatedText, targetLang.value);
+                } else {
+                    translateStatus.textContent = '번역 오류 발생';
+                }
+                
+            } catch (error) {
+                console.error('Translation Error:', error);
+                translateStatus.textContent = '번역 실패';
+                showToast('번역 서버와의 통신에 실패했습니다. 연결을 확인하세요.', 'error');
+            }
+        }
+
+        // Web Speech API 내장 TTS(음성 합성) 실행 함수
+        function speak(text, langCode) {
+            if (!text) return;
+            
+            // 현재 실행 중인 TTS가 있다면 정지
+            window.speechSynthesis.cancel();
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = langCode;
+            
+            // 각 언어에 맞는 발음 품질 최적화를 위해 적절한 기본 보이스 매칭
+            const voices = window.speechSynthesis.getVoices();
+            if (voices.length > 0) {
+                // 시스템에 최적화된 해당 언어 전용 원어민 목소리 탐색
+                const matchingVoice = voices.find(v => v.lang.startsWith(langCode.split('-')[0]));
+                if (matchingVoice) {
+                    utterance.voice = matchingVoice;
+                }
+            }
+            
+            window.speechSynthesis.speak(utterance);
+        }
+
+        // 수동 음성 읽기 트리거 바인딩
+        speakSourceBtn.addEventListener('click', () => {
+            const txt = sourceText.value;
+            if (txt) {
+                speak(txt, sourceLang.value);
+            } else {
+                showToast('읽어줄 원본 텍스트가 없습니다.', 'error');
+            }
+        });
+
+        speakTargetBtn.addEventListener('click', () => {
+            const txt = targetText.textContent;
+            if (txt) {
+                speak(txt, targetLang.value);
+            } else {
+                showToast('읽어줄 번역 결과가 없습니다.', 'error');
+            }
+        });
+
+        // 텍스트 내용 파일 저장 로직
+        saveBtn.addEventListener('click', () => {
+            const sourceTxt = sourceText.value.trim();
+            const targetTxt = targetText.textContent.trim();
+
+            if (!sourceTxt && !targetTxt) {
+                showToast('저장할 텍스트가 비어있습니다.', 'error');
+                return;
+            }
+
+            // 선택된 언어 이름 추출
+            const sourceLangName = sourceLang.options[sourceLang.selectedIndex].text;
+            const targetLangName = targetLang.options[targetLang.selectedIndex].text;
+
+            // 저장 시간 스탬프 생성
+            const now = new Date();
+            const timestamp = now.toLocaleString('ko-KR');
+
+            // 포맷팅된 파일 내용 구성
+            const fileContent = `=========================================
+ [로컬 음성 번역 기록]
+ 일시: ${timestamp}
+=========================================
+
+[출발 언어 - ${sourceLangName}]
+${sourceTxt || '(입력된 텍스트가 없습니다)'}
+
+-----------------------------------------
+
+[도착 언어 - ${targetLangName}]
+${targetTxt || '(번역된 텍스트가 없습니다)'}
+
+=========================================
+`;
+
+            try {
+                // Blob 및 가상 링크를 이용한 크로스 브라우징 안전 다운로드 지원
+                const blob = new Blob([fileContent], { type: 'text/plain;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+
+                // 파일명 양식 설정 (예시: translation_2026-07-08_154400.txt)
+                const dateStr = now.toISOString().slice(0, 10);
+                const timeStr = now.toTimeString().slice(0, 8).replace(/:/g, '');
+                
+                link.href = url;
+                link.setAttribute('download', `번역기록_${dateStr}_${timeStr}.txt`);
+                document.body.appendChild(link);
+                link.click();
+                
+                // 가상 엘리먼트 수거 및 메모리 해제
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+
+                showToast('텍스트 파일이 성공적으로 저장되었습니다!', 'success');
+            } catch (err) {
+                console.error('File Save Error:', err);
+                showToast('파일 저장 도중 에러가 발생했습니다.', 'error');
+            }
+        });
+
+        // 크롬 브라우저 음성 목록 사전 로딩 최적화 목적 이벤트
+        window.speechSynthesis.onvoiceschanged = () => {
+            window.speechSynthesis.getVoices();
+        };
+
+        // ==========================================
+        // PWA (Progressive Web App) 동적 지원 코드
+        // ==========================================
+
+        // 1. 인라인 매니페스트 생성 (따로 파일 배포 없이 브라우저가 해석하도록 데이터 URI 주입)
+        const manifest = {
+            "name": "로컬 음성 번역기",
+            "short_name": "음성번역기",
+            "start_url": window.location.href,
+            "display": "standalone",
+            "background_color": "#f8fafc",
+            "theme_color": "#2563eb",
+            "description": "API 키가 필요 없는 온브라우저 실시간 음성 번역기",
+            "icons": [
+                {
+                    "src": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='%232563eb'><rect width='100' height='100' rx='22' fill='%232563eb'/><path d='M30 35h40v6H30zm0 14h40v6H30zm0 14h25v6H30z' fill='white'/><path d='M70 60v12h-8v-12z' fill='%2338bdf8'/></svg>",
+                    "sizes": "192x192 512x512",
+                    "type": "image/svg+xml"
+                }
+            ]
+        };
+        const manifestBlob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
+        const manifestURL = URL.createObjectURL(manifestBlob);
+        document.getElementById('pwa-manifest').setAttribute('href', manifestURL);
+
+        // 2. 동적 인라인 서비스 워커 설치 및 등록 (오프라인 캐싱 대비)
+        if ('serviceWorker' in navigator) {
+            const swCode = `
+                const CACHE_NAME = 'voice-translator-v1';
+                const ASSETS = [
+                    '${window.location.pathname}',
+                    'https://cdn.tailwindcss.com',
+                    'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css'
+                ];
+
+                self.addEventListener('install', (e) => {
+                    e.waitUntil(
+                        caches.open(CACHE_NAME).then((cache) => {
+                            return cache.addAll(ASSETS).catch(() => {});
+                        })
+                    );
+                });
+
+                self.addEventListener('fetch', (e) => {
+                    e.respondWith(
+                        caches.match(e.request).then((cachedResponse) => {
+                            return cachedResponse || fetch(e.request);
+                        })
+                    );
+                });
+            `;
+            const swBlob = new Blob([swCode], {type: 'application/javascript'});
+            const swURL = URL.createObjectURL(swBlob);
+            
+            navigator.serviceWorker.register(swURL).then(() => {
+                console.log('PWA Service Worker registered successfully!');
+            }).catch(err => {
+                console.log('Service Worker registration failed:', err);
+            });
+        }
+
+        // 3. 안드로이드 및 데스크톱 Chrome 환경의 간편 앱 설치 버튼 바인딩
+        let deferredPrompt;
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            deferredPrompt = e;
+            pwaInstallBtn.classList.remove('hidden');
+        });
+
+        pwaInstallBtn.addEventListener('click', async () => {
+            if (deferredPrompt) {
+                deferredPrompt.prompt();
+                const { outcome } = await deferredPrompt.userChoice;
+                if (outcome === 'accepted') {
+                    pwaInstallBtn.classList.add('hidden');
+                }
+                deferredPrompt = null;
+            }
+        });
+    </script>
+</body>
+</html>
